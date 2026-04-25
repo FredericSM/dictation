@@ -1,0 +1,63 @@
+from __future__ import annotations
+
+import threading
+from typing import Any
+
+import numpy as np
+import sounddevice as sd
+
+from ...domain.models import AudioChunk
+
+
+class SoundDeviceAudioSource:
+    """Captures mono float32 audio from the default input device."""
+
+    def __init__(self, sample_rate: int = 16000, channels: int = 1) -> None:
+        self._sample_rate = sample_rate
+        self._channels = channels
+        self._frames: list[np.ndarray] = []
+        self._stream: sd.InputStream | None = None
+        self._lock = threading.Lock()
+
+    def _callback(
+        self, indata: np.ndarray, frames: int, time_info: Any, status: sd.CallbackFlags
+    ) -> None:
+        if status:
+            # Status flags from PortAudio (overflow, underflow). Non-fatal — we just keep recording.
+            pass
+        with self._lock:
+            self._frames.append(indata.copy())
+
+    def start(self) -> None:
+        if self._stream is not None:
+            return
+        with self._lock:
+            self._frames = []
+        self._stream = sd.InputStream(
+            samplerate=self._sample_rate,
+            channels=self._channels,
+            dtype="float32",
+            callback=self._callback,
+        )
+        self._stream.start()
+
+    def stop(self) -> AudioChunk:
+        if self._stream is None:
+            return AudioChunk(
+                samples=np.zeros(0, dtype=np.float32), sample_rate=self._sample_rate
+            )
+        self._stream.stop()
+        self._stream.close()
+        self._stream = None
+
+        with self._lock:
+            frames = self._frames
+            self._frames = []
+
+        if not frames:
+            return AudioChunk(
+                samples=np.zeros(0, dtype=np.float32), sample_rate=self._sample_rate
+            )
+
+        samples = np.concatenate(frames, axis=0).flatten().astype(np.float32, copy=False)
+        return AudioChunk(samples=samples, sample_rate=self._sample_rate)

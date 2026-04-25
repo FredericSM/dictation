@@ -1,0 +1,70 @@
+[project]
+name = "dictation"
+version = "0.1.0"
+description = "Cross-platform push-to-talk dictation agent powered by Whisper Large V3 Turbo. MLX on Apple Silicon, faster-whisper everywhere else. Local, offline, model-agnostic."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [
+    { name = "Frédéric du Pré de Saint Maur", email = "119509855+FredericSM@users.noreply.github.com" },
+]
+requires-python = ">=3.12"
+keywords = ["whisper", "dictation", "speech-to-text", "stt", "mlx", "faster-whisper", "macos", "linux", "windows"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Environment :: Console",
+    "Intended Audience :: End Users/Desktop",
+    "Operating System :: MacOS :: MacOS X",
+    "Operating System :: POSIX :: Linux",
+    "Operating System :: Microsoft :: Windows",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Multimedia :: Sound/Audio :: Speech",
+    "Typing :: Typed",
+]
+dependencies = [
+    # Best on Apple Silicon — MLX is GPU-accelerated on M-series.
+    "mlx-whisper>=0.4.0; sys_platform == 'darwin' and platform_machine == 'arm64'",
+    # Cross-platform fallback (Intel Mac, Linux, Windows). CPU/CUDA via CTranslate2.
+    "faster-whisper>=1.0.3; sys_platform != 'darwin' or platform_machine != 'arm64'",
+    "sounddevice>=0.5.0",
+    "numpy>=2.0",
+    "pynput>=1.7.7",
+    "pyperclip>=1.8",
+    "pydantic>=2.7",
+    "pydantic-settings>=2.3",
+    "structlog>=24.1",
+    "huggingface-hub>=0.24",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+    "ruff>=0.6",
+]
+
+[project.scripts]
+dictation = "dictation.app:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/dictation"]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "N", "UP", "B", "SIM", "RUF", "ANN"]
+ignore = ["ANN401"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["ANN"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
