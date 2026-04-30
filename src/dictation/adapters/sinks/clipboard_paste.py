@@ -6,6 +6,8 @@ import time
 import pyperclip
 from pynput.keyboard import Controller, Key
 
+from ..audio.notification import play_tick
+
 
 class ClipboardPasteSink:
     """Copies text to the clipboard, then simulates the OS paste shortcut.
@@ -32,6 +34,7 @@ class ClipboardPasteSink:
         if not text:
             return
         pyperclip.copy(text)
+        play_tick()
         time.sleep(self._paste_delay)
         with self._kb.pressed(self._modifier):
             self._kb.press("v")
