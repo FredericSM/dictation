@@ -1,6 +1,10 @@
 from __future__ import annotations
 
+import faulthandler
 import logging
+import os
+import signal
+import sys
 
 import structlog
 
@@ -22,7 +26,15 @@ def _configure_logging(level: str) -> None:
     )
 
 
+def _enable_freeze_diagnostics() -> None:
+    """Make Ctrl+\\ print every thread's stack, then quit, even if Python is stuck."""
+    faulthandler.enable()
+    if sys.platform != "win32":
+        faulthandler.register(signal.SIGQUIT, all_threads=True, chain=True)
+
+
 def main() -> None:
+    _enable_freeze_diagnostics()
     settings = Settings()
     _configure_logging(settings.log_level)
     log = structlog.get_logger("dictation")
@@ -40,7 +52,14 @@ def main() -> None:
         transcriber=settings.transcriber,
         sink=settings.sink,
     )
-    trigger.run(on_press=pipeline.on_press, on_release=pipeline.on_release)
+    try:
+        trigger.run(on_press=pipeline.on_press, on_release=pipeline.on_release)
+    except KeyboardInterrupt:
+        log.info("dictation_stopped")
+        sys.stdout.flush()
+        sys.stderr.flush()
+        # Skip atexit hooks: PortAudio's can block forever if a stream is stuck.
+        os._exit(130)
 
 
 if __name__ == "__main__":

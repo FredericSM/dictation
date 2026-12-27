@@ -4,6 +4,8 @@ import numpy as np
 import sounddevice as sd
 import structlog
 
+from .portaudio import PORTAUDIO_LOCK
+
 log = structlog.get_logger(__name__)
 
 _SAMPLE_RATE = 22050
@@ -26,6 +28,7 @@ def play_tick() -> None:
         fade_in = np.minimum(t / 0.002, 1.0)
         fade_out = np.minimum((_DURATION_S - t) / 0.010, 1.0)
         envelope = (fade_in * fade_out).astype(np.float32)
-        sd.play(tone * envelope, samplerate=_SAMPLE_RATE, blocking=False)
+        with PORTAUDIO_LOCK:
+            sd.play(tone * envelope, samplerate=_SAMPLE_RATE, blocking=False)
     except Exception as exc:
         log.debug("tick_failed", error=str(exc))

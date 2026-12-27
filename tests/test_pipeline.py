@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import threading
+
 import numpy as np
 
 from dictation.domain.models import AudioChunk, Transcript
@@ -49,6 +51,7 @@ def test_pipeline_emits_transcript_on_release():
 
     pipeline.on_press(language="en")
     pipeline.on_release()
+    pipeline.wait_idle()
 
     assert src.started
     assert len(tx.calls) == 1
@@ -63,6 +66,7 @@ def test_pipeline_passes_language_hint_to_transcriber():
 
     pipeline.on_press(language="fr")
     pipeline.on_release()
+    pipeline.wait_idle()
 
     assert tx.calls[0][1] == "fr"
 
@@ -75,6 +79,7 @@ def test_pipeline_passes_none_language_for_auto_detect():
 
     pipeline.on_press(language=None)
     pipeline.on_release()
+    pipeline.wait_idle()
 
     assert tx.calls[0][1] is None
 
@@ -87,6 +92,7 @@ def test_pipeline_skips_audio_below_min_duration():
 
     pipeline.on_press(language="fr")
     pipeline.on_release()
+    pipeline.wait_idle()
 
     assert tx.calls == []
     assert sink.emitted == []
@@ -99,6 +105,7 @@ def test_pipeline_ignores_release_without_press():
     pipeline = DictationPipeline(src, tx, sink)
 
     pipeline.on_release()
+    pipeline.wait_idle()
 
     assert tx.calls == []
     assert sink.emitted == []
@@ -112,5 +119,91 @@ def test_pipeline_emits_nothing_for_empty_transcript():
 
     pipeline.on_press(language="fr")
     pipeline.on_release()
+    pipeline.wait_idle()
 
     assert sink.emitted == []
+
+
+class BlockingTranscriber:
+    def __init__(self) -> None:
+        self.gate = threading.Event()
+        self.started = threading.Event()
+        self._count = 0
+
+    def transcribe(self, audio: AudioChunk, language: str | None = None) -> Transcript:
+        self.started.set()
+        assert self.gate.wait(timeout=5)
+        self._count += 1
+        return Transcript(text=str(self._count))
+
+
+def test_release_does_not_wait_for_transcription_and_order_is_kept():
+    tx = BlockingTranscriber()
+    sink = FakeSink()
+    pipeline = DictationPipeline(FakeAudioSource(_audio(1.0)), tx, sink)
+
+    for _ in range(2):
+        pipeline.on_press(language="fr")
+        pipeline.on_release()
+    assert sink.emitted == []
+
+    tx.gate.set()
+    pipeline.wait_idle()
+    assert sink.emitted == ["1", "2"]
+
+
+def test_paste_waits_until_next_recording_ends():
+    tx = BlockingTranscriber()
+    sink = FakeSink()
+    pipeline = DictationPipeline(FakeAudioSource(_audio(1.0)), tx, sink)
+    pipeline.on_press(language="fr")
+    pipeline.on_release()
+    assert tx.started.wait(timeout=5)
+
+    pipeline.on_press(language="fr")
+    tx.gate.set()
+    threading.Event().wait(0.1)
+    assert sink.emitted == []
+
+    pipeline.on_release()
+    pipeline.wait_idle()
+    assert sink.emitted == ["1", "2"]
+
+
+def test_failed_utterance_does_not_block_the_next():
+    class FlakyTranscriber(FakeTranscriber):
+        def transcribe(self, audio: AudioChunk, language: str | None = None) -> Transcript:
+            super().transcribe(audio, language)
+            if len(self.calls) == 1:
+                raise RuntimeError("boom")
+            return Transcript(text="ok")
+
+    sink = FakeSink()
+    pipeline = DictationPipeline(
+        FakeAudioSource(_audio(1.0)), FlakyTranscriber(Transcript(text="")), sink
+    )
+    for _ in range(2):
+        pipeline.on_press(language="fr")
+        pipeline.on_release()
+    pipeline.wait_idle()
+    assert sink.emitted == ["ok"]
+
+
+def test_microphone_failure_does_not_escape_or_block_the_next():
+    class FlakySource(FakeAudioSource):
+        fail = True
+
+        def start(self) -> None:
+            if self.fail:
+                self.fail = False
+                raise RuntimeError("no microphone")
+
+    sink = FakeSink()
+    pipeline = DictationPipeline(
+        FlakySource(_audio(1.0)), FakeTranscriber(Transcript(text="ok")), sink
+    )
+    for _ in range(2):
+        pipeline.on_press(language="fr")
+        pipeline.on_release()
+    pipeline.wait_idle()
+    assert sink.emitted == ["ok"]

@@ -7,6 +7,7 @@ import numpy as np
 import sounddevice as sd
 
 from ...domain.models import AudioChunk
+from .portaudio import PORTAUDIO_LOCK
 
 
 class SoundDeviceAudioSource:
@@ -33,22 +34,32 @@ class SoundDeviceAudioSource:
             return
         with self._lock:
             self._frames = []
-        self._stream = sd.InputStream(
-            samplerate=self._sample_rate,
-            channels=self._channels,
-            dtype="float32",
-            callback=self._callback,
-        )
-        self._stream.start()
+        with PORTAUDIO_LOCK:
+            stream = sd.InputStream(
+                samplerate=self._sample_rate,
+                channels=self._channels,
+                dtype="float32",
+                callback=self._callback,
+            )
+            try:
+                stream.start()
+            except sd.PortAudioError:
+                stream.close()
+                raise
+        self._stream = stream
 
     def stop(self) -> AudioChunk:
         if self._stream is None:
             return AudioChunk(
                 samples=np.zeros(0, dtype=np.float32), sample_rate=self._sample_rate
             )
-        self._stream.stop()
-        self._stream.close()
-        self._stream = None
+        # Cleared first so a failing stop doesn't block every later recording.
+        stream, self._stream = self._stream, None
+        with PORTAUDIO_LOCK:
+            try:
+                stream.stop()
+            finally:
+                stream.close()
 
         with self._lock:
             frames = self._frames

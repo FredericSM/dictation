@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+import threading
 from collections.abc import Callable, Mapping
 
 from pynput import keyboard
+
+from .resilient_listener import build_listener
 
 
 class HoldKeyTrigger:
@@ -27,6 +30,7 @@ class HoldKeyTrigger:
                 ) from exc
             self._mapping[key] = language
         self._active: keyboard.Key | None = None
+        self._lock = threading.Lock()
 
     def run(
         self,
@@ -34,14 +38,23 @@ class HoldKeyTrigger:
         on_release: Callable[[], None],
     ) -> None:
         def _on_press(key: keyboard.Key | keyboard.KeyCode | None) -> None:
-            if key in self._mapping and self._active is None:
-                self._active = key  # type: ignore[assignment]
-                on_press(self._mapping[key])  # type: ignore[index]
+            with self._lock:
+                if key in self._mapping and self._active is None:
+                    self._active = key  # type: ignore[assignment]
+                    on_press(self._mapping[key])  # type: ignore[index]
 
         def _on_release(key: keyboard.Key | keyboard.KeyCode | None) -> None:
-            if key == self._active:
-                self._active = None
-                on_release()
+            with self._lock:
+                if self._active is not None and key == self._active:
+                    self._active = None
+                    on_release()
 
-        with keyboard.Listener(on_press=_on_press, on_release=_on_release) as listener:
+        def _on_recovered() -> None:
+            # The key release may have been missed while the listener was disabled.
+            with self._lock:
+                if self._active is not None:
+                    self._active = None
+                    on_release()
+
+        with build_listener(_on_press, _on_release, _on_recovered) as listener:
             listener.join()
